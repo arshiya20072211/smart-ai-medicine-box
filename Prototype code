@@ -1,0 +1,435 @@
+/*
+  MediSafe - Smart AI Medicine Box
+  ESP32 Prototype
+
+  Functions:
+  - Medicine schedule
+  - Buzzer reminder
+  - OLED status display
+  - Fingerprint verification
+  - Servo-based dispensing
+  - Load-cell monitoring
+  - Wi-Fi connectivity
+
+  NOTE:
+  This is a prototype implementation.
+  Exact sensor libraries/pins may need to be changed
+  according to the hardware used.
+*/
+
+#include <WiFi.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+#include <ESP32Servo.h>
+
+// ---------------- OLED ----------------
+
+#define SCREEN_WIDTH 128
+#define SCREEN_HEIGHT 64
+
+Adafruit_SSD1306 display(
+  SCREEN_WIDTH,
+  SCREEN_HEIGHT,
+  &Wire,
+  -1
+);
+
+// ---------------- PINS ----------------
+
+#define BUZZER_PIN 25
+#define LED_PIN 26
+#define SERVO_PIN 27
+
+// Load cell pins
+#define HX711_DOUT 32
+#define HX711_SCK  33
+
+// ---------------- SERVO ----------------
+
+Servo medicineServo;
+
+// ---------------- WIFI ----------------
+
+const char* WIFI_SSID = "YOUR_WIFI_NAME";
+const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
+
+// ---------------- MEDICINE SCHEDULE ----------------
+
+int reminderHour = 20;       // 08:00 PM
+int reminderMinute = 0;
+
+bool reminderTriggered = false;
+
+// ---------------- LOAD CELL ----------------
+
+float medicineWeight = 0.0;
+float minimumWeight = 1.0;
+
+// ---------------- SETUP ----------------
+
+void setup() {
+
+  Serial.begin(115200);
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(LED_PIN, OUTPUT);
+
+  digitalWrite(BUZZER_PIN, LOW);
+  digitalWrite(LED_PIN, LOW);
+
+  // Servo
+  medicineServo.attach(SERVO_PIN);
+  medicineServo.write(0);
+
+  // OLED
+  if (!display.begin(
+        SSD1306_SWITCHCAPVCC,
+        0x3C
+      )) {
+
+    Serial.println("OLED not detected");
+    while (true);
+  }
+
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+
+  display.setCursor(0, 0);
+  display.println("MEDISAFE");
+  display.println("Smart Medicine Box");
+  display.display();
+
+  delay(2000);
+
+  // Wi-Fi
+  connectWiFi();
+
+  Serial.println("MediSafe Started");
+}
+
+// ---------------- LOOP ----------------
+
+void loop() {
+
+  // Get current time
+  struct tm timeInfo;
+
+  if (!getLocalTime(&timeInfo)) {
+
+    Serial.println("Time unavailable");
+
+    delay(1000);
+    return;
+  }
+
+  int currentHour = timeInfo.tm_hour;
+  int currentMinute = timeInfo.tm_min;
+
+  Serial.print("Current Time: ");
+  Serial.print(currentHour);
+  Serial.print(":");
+  Serial.println(currentMinute);
+
+  // Display time
+  displayTime(
+    currentHour,
+    currentMinute
+  );
+
+  // Check medicine reminder
+  if (
+    currentHour == reminderHour &&
+    currentMinute == reminderMinute &&
+    !reminderTriggered
+  ) {
+
+    reminderTriggered = true;
+
+    medicineReminder();
+  }
+
+  // Reset reminder after scheduled minute
+  if (currentMinute != reminderMinute) {
+
+    reminderTriggered = false;
+  }
+
+  delay(1000);
+}
+
+// ---------------- WIFI ----------------
+
+void connectWiFi() {
+
+  display.clearDisplay();
+
+  display.setCursor(0, 0);
+  display.println("Connecting WiFi...");
+  display.display();
+
+  WiFi.begin(
+    WIFI_SSID,
+    WIFI_PASSWORD
+  );
+
+  int attempts = 0;
+
+  while (
+    WiFi.status() != WL_CONNECTED &&
+    attempts < 20
+  ) {
+
+    delay(500);
+
+    Serial.print(".");
+
+    attempts++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+
+    Serial.println();
+    Serial.println("WiFi Connected");
+
+    Serial.print("IP: ");
+    Serial.println(WiFi.localIP());
+
+  } else {
+
+    Serial.println();
+    Serial.println("WiFi connection failed");
+  }
+}
+
+// ---------------- REMINDER ----------------
+
+void medicineReminder() {
+
+  Serial.println();
+  Serial.println("************************");
+  Serial.println("MEDICINE REMINDER");
+  Serial.println("************************");
+
+  display.clearDisplay();
+
+  display.setCursor(0, 0);
+  display.println("MEDICINE TIME!");
+  display.println();
+  display.println("Please verify");
+  display.println("your identity.");
+
+  display.display();
+
+  // LED ON
+  digitalWrite(LED_PIN, HIGH);
+
+  // Buzzer
+  for (int i = 0; i < 5; i++) {
+
+    digitalWrite(
+      BUZZER_PIN,
+      HIGH
+    );
+
+    delay(300);
+
+    digitalWrite(
+      BUZZER_PIN,
+      LOW
+    );
+
+    delay(300);
+  }
+
+  // Identity verification
+  bool verified = verifyPatient();
+
+  if (verified) {
+
+    Serial.println("Patient verified!");
+
+    display.clearDisplay();
+
+    display.setCursor(0, 0);
+    display.println("PATIENT VERIFIED");
+    display.println();
+    display.println("Dispensing...");
+    display.display();
+
+    delay(1500);
+
+    dispenseMedicine();
+
+  } else {
+
+    Serial.println("Verification failed!");
+
+    display.clearDisplay();
+
+    display.setCursor(0, 0);
+    display.println("VERIFICATION");
+    display.println("FAILED");
+    display.println();
+    display.println("Medicine locked.");
+
+    display.display();
+
+    delay(3000);
+  }
+
+  digitalWrite(LED_PIN, LOW);
+}
+
+// ---------------- PATIENT VERIFICATION ----------------
+
+bool verifyPatient() {
+
+  /*
+     Replace this section with the actual
+     fingerprint sensor or camera recognition code.
+
+     For prototype demonstration:
+     Serial Monitor asks for confirmation.
+  */
+
+  Serial.println();
+  Serial.println("Patient verification required.");
+  Serial.println("Type 1 = verified");
+  Serial.println("Type 0 = not verified");
+
+  unsigned long startTime = millis();
+
+  while (millis() - startTime < 10000) {
+
+    if (Serial.available()) {
+
+      char input = Serial.read();
+
+      if (input == '1') {
+
+        return true;
+      }
+
+      if (input == '0') {
+
+        return false;
+      }
+    }
+  }
+
+  return false;
+}
+
+// ---------------- DISPENSING ----------------
+
+void dispenseMedicine() {
+
+  Serial.println("Opening medicine dispenser...");
+
+  medicineServo.write(90);
+
+  delay(3000);
+
+  Serial.println("Medicine released.");
+
+  medicineServo.write(0);
+
+  delay(1000);
+
+  display.clearDisplay();
+
+  display.setCursor(0, 0);
+  display.println("MEDICINE");
+  display.println("DISPENSED");
+  display.println();
+  display.println("Dose completed.");
+
+  display.display();
+
+  delay(3000);
+
+  // Check medicine level
+  checkMedicineLevel();
+}
+
+// ---------------- MEDICINE LEVEL ----------------
+
+void checkMedicineLevel() {
+
+  /*
+     In the final prototype, use an HX711
+     + load cell here.
+
+     Example:
+     medicineWeight = scale.get_units();
+  */
+
+  Serial.print("Medicine weight: ");
+  Serial.println(medicineWeight);
+
+  if (medicineWeight <= minimumWeight) {
+
+    Serial.println("WARNING: Medicine stock low!");
+
+    display.clearDisplay();
+
+    display.setCursor(0, 0);
+    display.println("LOW MEDICINE");
+    display.println();
+    display.println("Please refill.");
+
+    display.display();
+
+    delay(3000);
+  }
+}
+
+// ---------------- DISPLAY TIME ----------------
+
+void displayTime(
+  int hour,
+  int minute
+) {
+
+  display.clearDisplay();
+
+  display.setCursor(0, 0);
+
+  display.println("MEDISAFE");
+
+  display.println();
+
+  display.print("Time: ");
+
+  if (hour < 10)
+    display.print("0");
+
+  display.print(hour);
+
+  display.print(":");
+
+  if (minute < 10)
+    display.print("0");
+
+  display.println(minute);
+
+  display.println();
+
+  display.print("Next Dose: ");
+
+  if (reminderHour < 10)
+    display.print("0");
+
+  display.print(reminderHour);
+
+  display.print(":");
+
+  if (reminderMinute < 10)
+    display.print("0");
+
+  display.print(reminderMinute);
+
+  display.display();
+}
